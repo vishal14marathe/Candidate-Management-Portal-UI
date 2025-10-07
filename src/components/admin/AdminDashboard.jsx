@@ -225,20 +225,20 @@ const AdminDashboard = () => {
         }
     };
 
-    const handleSearchChange = (e) => {
-        const value = e.target.value;
-        setSearchInput(value); // Update search input immediately for UI responsiveness
-        // The actual filter will be applied after debounce delay
-    };
+    // const handleSearchChange = (e) => {
+    //     const value = e.target.value;
+    //     setSearchInput(value); // Update search input immediately for UI responsiveness
+    //     // The actual filter will be applied after debounce delay
+    // };
 
-    const handleFilterChange = (e) => {
-        const { name, value } = e.target;
-        setFilters(prev => ({
-            ...prev,
-            [name]: value
-        }));
-        setPagination(prev => ({ ...prev, currentPage: 1 }));
-    };
+    // const handleFilterChange = (e) => {
+    //     const { name, value } = e.target;
+    //     setFilters(prev => ({
+    //         ...prev,
+    //         [name]: value
+    //     }));
+    //     setPagination(prev => ({ ...prev, currentPage: 1 }));
+    // };
 
     const clearFilters = () => {
         setFilters({
