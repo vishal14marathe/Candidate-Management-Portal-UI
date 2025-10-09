@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from 'react-hot-toast';
+import AdminAPI from '../../services/AdminAPI';
 
 const AdminDashboard = () => {
     const navigate = useNavigate();
@@ -28,6 +29,21 @@ const AdminDashboard = () => {
         occupationStatuses: [],
         ages: []
     });
+    // Modal / form state for add/edit
+    const [showFormModal, setShowFormModal] = useState(false);
+    const [isEditing, setIsEditing] = useState(false);
+    const [editingCandidate, setEditingCandidate] = useState(null);
+    const [formData, setFormData] = useState({
+        name: "",
+        age: "",
+        email: "",
+        mobile: "",
+        qualification: "",
+        location: "",
+        occupationStatus: "Available"
+    });
+    const [showDeleteModal, setShowDeleteModal] = useState(false);
+    const [candidateToDelete, setCandidateToDelete] = useState(null);
 
     // Improved debounce function
     const useDebounce = (value, delay) => {
@@ -74,9 +90,13 @@ const AdminDashboard = () => {
         setLoading(true);
         try {
             await new Promise(resolve => setTimeout(resolve, 300));
+            // Prefer sessionStorage / registered data first
             const candidates = getAllRegisteredCandidates();
             const candidateData = candidates.length > 0 ? candidates : getMockCandidates();
-            
+
+            // Save mock data to sessionStorage so future operations persist during session
+            sessionStorage.setItem('candidates', JSON.stringify(candidateData));
+
             setAllCandidates(candidateData);
             loadFilterOptions(candidateData);
             
@@ -85,6 +105,15 @@ const AdminDashboard = () => {
             console.error("Error loading candidates:", error);
         } finally {
             setLoading(false);
+        }
+    };
+
+    // Helper to persist current allCandidates into sessionStorage
+    const persistCandidates = (candidateArray) => {
+        try {
+            sessionStorage.setItem('candidates', JSON.stringify(candidateArray));
+        } catch (err) {
+            console.error('Failed to persist candidates:', err);
         }
     };
 
@@ -307,10 +336,150 @@ const AdminDashboard = () => {
 
     const handleRefresh = () => {
         const loadingToast = toast.loading("Refreshing candidates...");
-        loadCandidates().finally(() => {
+        loadInitialData().finally(() => {
             toast.dismiss(loadingToast);
             toast.success("Candidates refreshed successfully");
         });
+    };
+
+    // Open Add Candidate modal
+    const handleOpenAdd = () => {
+        setIsEditing(false);
+        setEditingCandidate(null);
+        setFormData({ name: "", age: "", email: "", mobile: "", qualification: "", location: "", occupationStatus: "Available" });
+        setShowFormModal(true);
+    };
+
+    const handleOpenEdit = (candidate) => {
+        setIsEditing(true);
+        setEditingCandidate(candidate);
+        setFormData({
+            name: candidate.name || "",
+            age: candidate.age || "",
+            email: candidate.email || "",
+            mobile: candidate.mobile || "",
+            qualification: candidate.qualification || "",
+            location: candidate.location || "",
+            occupationStatus: candidate.occupationStatus || "Available"
+        });
+        setShowFormModal(true);
+    };
+
+    const handleFormChange = (e) => {
+        const { name, value } = e.target;
+        setFormData(prev => ({ ...prev, [name]: value }));
+    };
+
+    // Form validation function
+    const validateForm = () => {
+        const errors = [];
+        
+        if (!formData.name.trim()) {
+            errors.push("Name is required");
+        }
+        
+        if (!formData.email.trim()) {
+            errors.push("Email is required");
+        } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
+            errors.push("Please enter a valid email address");
+        }
+        
+        if (!formData.mobile.trim()) {
+            errors.push("Mobile number is required");
+        } else if (!/^[0-9]{10}$/.test(formData.mobile.replace(/\D/g, ''))) {
+            errors.push("Please enter a valid 10-digit mobile number");
+        }
+        
+        if (formData.age && (parseInt(formData.age) < 18 || parseInt(formData.age) > 100)) {
+            errors.push("Age must be between 18 and 100");
+        }
+        
+        if (!formData.qualification.trim()) {
+            errors.push("Qualification is required");
+        }
+        
+        if (!formData.location.trim()) {
+            errors.push("Location is required");
+        }
+        
+        return errors;
+    };
+
+    const handleSubmitForm = async (e) => {
+        e.preventDefault();
+        
+        // Validate form before submission
+        const validationErrors = validateForm();
+        if (validationErrors.length > 0) {
+            toast.error(validationErrors[0]); // Show first error
+            return;
+        }
+        
+        setLoading(true);
+        try {
+            if (isEditing && editingCandidate) {
+                // Call mock API update
+                const res = await AdminAPI.updateCandidate(editingCandidate.id, formData);
+                if (res.status === 'success') {
+                    const updated = allCandidates.map(c => c.id === editingCandidate.id ? { ...c, ...formData } : c);
+                    setAllCandidates(updated);
+                    persistCandidates(updated);
+                    toast.success('Candidate updated successfully');
+                } else {
+                    toast.error(res.message || 'Update failed');
+                }
+            } else {
+                // Call mock API add
+                const res = await AdminAPI.addCandidate(formData);
+                if (res.status === 'success') {
+                    // Prepend new candidate locally
+                    const newCandidate = { id: res.id, ...formData, registrationDate: new Date().toISOString().split('T')[0] };
+                    const updated = [newCandidate, ...allCandidates];
+                    setAllCandidates(updated);
+                    persistCandidates(updated);
+                    toast.success('Candidate added successfully');
+                } else {
+                    toast.error(res.message || 'Add failed');
+                }
+            }
+
+            setShowFormModal(false);
+        } catch (error) {
+            console.error('Error submitting form:', error);
+            toast.error('Operation failed: ' + (error.message || 'Unknown error'));
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    // Open delete confirmation modal
+    const handleDelete = (candidate) => {
+        setCandidateToDelete(candidate);
+        setShowDeleteModal(true);
+    };
+
+    // Confirm deletion (called from modal)
+    const confirmDelete = async () => {
+        if (!candidateToDelete) return;
+        setLoading(true);
+        try {
+            const res = await AdminAPI.deleteCandidate(candidateToDelete.id);
+            if (res.status === 'success') {
+                const updated = allCandidates.filter(c => c.id !== candidateToDelete.id);
+                setAllCandidates(updated);
+                persistCandidates(updated);
+                toast.success('Candidate deleted successfully');
+            } else {
+                toast.error(res.message || 'Delete failed');
+            }
+        } catch (error) {
+            console.error('Delete error:', error);
+            toast.error('Delete failed');
+        } finally {
+            setLoading(false);
+            setShowDeleteModal(false);
+            setCandidateToDelete(null);
+        }
     };
 
     // Function to export candidates data
@@ -560,22 +729,26 @@ const AdminDashboard = () => {
                             <span className="badge bg-primary ms-2">{pagination.totalElements}</span>
                         )}
                     </h5>
-                    <div>
-                        {loading && (
-                            <span className="text-muted me-3">
-                                <i className="bi bi-hourglass-split me-1"></i>
-                                Loading...
-                            </span>
-                        )}
-                        <button
-                            className="btn btn-primary btn-sm"
-                            onClick={handleRefresh}
-                            disabled={loading}
-                        >
-                            <i className="bi bi-arrow-clockwise me-1"></i>
-                            Refresh
-                        </button>
-                    </div>
+                        <div>
+                            {loading && (
+                                <span className="text-muted me-3">
+                                    <i className="bi bi-hourglass-split me-1"></i>
+                                    Loading...
+                                </span>
+                            )}
+                            <button className="btn btn-primary btn-sm me-2" onClick={handleOpenAdd} disabled={loading} title="Add Candidate">
+                                <i className="bi bi-person-plus me-1"></i>
+                                Add
+                            </button>
+                            <button
+                                className="btn btn-primary btn-sm me-2"
+                                onClick={handleRefresh}
+                                disabled={loading}
+                            >
+                                <i className="bi bi-arrow-clockwise me-1"></i>
+                                Refresh
+                            </button>
+                        </div>
                 </div>
                 <div className="card-body p-0">
                     {loading ? (
@@ -602,6 +775,7 @@ const AdminDashboard = () => {
                                             <th>Resume</th>
                                             <th>ID Proof</th>
                                             <th>Registration Date</th>
+                                            <th>Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -640,6 +814,55 @@ const AdminDashboard = () => {
                                                     </span>
                                                 </td>
                                                 <td>{candidate.registrationDate}</td>
+                                                <td>
+                                                    <div className="d-flex gap-2">
+                                                        <button
+                                                            className="btn btn-primary btn-sm px-3 py-2 d-flex align-items-center gap-1 shadow-sm"
+                                                            style={{ 
+                                                                borderRadius: '8px',
+                                                                fontSize: '0.875rem',
+                                                                fontWeight: '500',
+                                                                transition: 'all 0.2s ease'
+                                                            }}
+                                                            onClick={() => handleOpenEdit(candidate)}
+                                                            aria-label={`Edit ${candidate.name}`}
+                                                            onMouseEnter={(e) => {
+                                                                e.target.style.transform = 'translateY(-1px)';
+                                                                e.target.style.boxShadow = '0 4px 8px rgba(13, 110, 253, 0.25)';
+                                                            }}
+                                                            onMouseLeave={(e) => {
+                                                                e.target.style.transform = 'translateY(0)';
+                                                                e.target.style.boxShadow = '0 1px 3px rgba(0, 0, 0, 0.12)';
+                                                            }}
+                                                        >
+                                                            <i className="bi bi-pencil-square"></i>
+                                                            <span>Edit</span>
+                                                        </button>
+
+                                                        <button
+                                                            className="btn btn-danger btn-sm px-3 py-2 d-flex align-items-center gap-1 shadow-sm"
+                                                            style={{ 
+                                                                borderRadius: '8px',
+                                                                fontSize: '0.875rem',
+                                                                fontWeight: '500',
+                                                                transition: 'all 0.2s ease'
+                                                            }}
+                                                            onClick={() => handleDelete(candidate)}
+                                                            aria-label={`Delete ${candidate.name}`}
+                                                            onMouseEnter={(e) => {
+                                                                e.target.style.transform = 'translateY(-1px)';
+                                                                e.target.style.boxShadow = '0 4px 8px rgba(220, 53, 69, 0.25)';
+                                                            }}
+                                                            onMouseLeave={(e) => {
+                                                                e.target.style.transform = 'translateY(0)';
+                                                                e.target.style.boxShadow = '0 1px 3px rgba(0, 0, 0, 0.12)';
+                                                            }}
+                                                        >
+                                                            <i className="bi bi-trash3"></i>
+                                                            <span>Delete</span>
+                                                        </button>
+                                                    </div>
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -706,6 +929,88 @@ const AdminDashboard = () => {
                     )}
                 </div>
             </div>
+            {/* Add / Edit Modal */}
+            {showFormModal && (
+                <div className="modal-backdrop fade show" />,
+                <div className="modal fade show d-block" tabIndex="-1" role="dialog">
+                    <div className="modal-dialog modal-md" role="document">
+                        <div className="modal-content">
+                            <div className="modal-header">
+                                <h5 className="modal-title">{isEditing ? 'Edit Candidate' : 'Add Candidate'}</h5>
+                                <button type="button" className="btn-close" aria-label="Close" onClick={() => setShowFormModal(false)}></button>
+                            </div>
+                            <form onSubmit={handleSubmitForm}>
+                                <div className="modal-body">
+                                    <div className="row g-3">
+                                        <div className="col-md-6">
+                                            <label className="form-label">Name <span className="text-danger">*</span></label>
+                                            <input name="name" value={formData.name} onChange={handleFormChange} required className="form-control" placeholder="Enter full name" />
+                                        </div>
+                                        <div className="col-md-3">
+                                            <label className="form-label">Age</label>
+                                            <input name="age" value={formData.age} onChange={handleFormChange} type="number" min="18" max="100" className="form-control" placeholder="Age" />
+                                        </div>
+                                        <div className="col-md-3">
+                                            <label className="form-label">Mobile <span className="text-danger">*</span></label>
+                                            <input name="mobile" value={formData.mobile} onChange={handleFormChange} className="form-control" placeholder="10-digit mobile" maxLength="10" />
+                                        </div>
+                                        <div className="col-md-6">
+                                            <label className="form-label">Email <span className="text-danger">*</span></label>
+                                            <input name="email" value={formData.email} onChange={handleFormChange} type="email" className="form-control" placeholder="email@example.com" />
+                                        </div>
+                                        <div className="col-md-6">
+                                            <label className="form-label">Qualification <span className="text-danger">*</span></label>
+                                            <input name="qualification" value={formData.qualification} onChange={handleFormChange} className="form-control" placeholder="e.g., Graduate, Post Graduate" />
+                                        </div>
+                                        <div className="col-md-6">
+                                            <label className="form-label">Location <span className="text-danger">*</span></label>
+                                            <input name="location" value={formData.location} onChange={handleFormChange} className="form-control" placeholder="City or State" />
+                                        </div>
+                                        <div className="col-md-6">
+                                            <label className="form-label">Occupation Status</label>
+                                            <select name="occupationStatus" value={formData.occupationStatus} onChange={handleFormChange} className="form-select">
+                                                <option value="Available">Available</option>
+                                                <option value="Working">Working</option>
+                                                <option value="Not Available">Not Available</option>
+                                                <option value="Not Looking">Not Looking</option>
+                                            </select>
+                                        </div>
+                                        <div className="col-12">
+                                            <small className="text-muted">
+                                                <span className="text-danger">*</span> Required fields
+                                            </small>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="modal-footer">
+                                    <button type="button" className="btn btn-secondary" onClick={() => setShowFormModal(false)}>Cancel</button>
+                                    <button type="submit" className="btn btn-primary" disabled={loading}>{isEditing ? 'Update' : 'Add'}</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* Delete Confirmation Modal */}
+            {showDeleteModal && (
+                <div className="modal fade show d-block" tabIndex="-1" role="dialog">
+                    <div className="modal-dialog modal-sm" role="document">
+                        <div className="modal-content">
+                            <div className="modal-header">
+                                <h5 className="modal-title text-danger">Confirm Delete</h5>
+                                <button type="button" className="btn-close" aria-label="Close" onClick={() => setShowDeleteModal(false)}></button>
+                            </div>
+                            <div className="modal-body">
+                                <p>Are you sure you want to delete <strong>{candidateToDelete?.name}</strong>? This action cannot be undone.</p>
+                            </div>
+                            <div className="modal-footer">
+                                <button className="btn btn-secondary" onClick={() => setShowDeleteModal(false)}>Cancel</button>
+                                <button className="btn btn-danger" onClick={confirmDelete} disabled={loading}>Delete</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

@@ -78,6 +78,55 @@ class AdminAPI {
             ages: [...new Set(candidates.map(c => c.age))].sort((a, b) => a - b)
         };
     }
+
+    // Add a new candidate (POST)
+    static async addCandidate(candidate) {
+        await this.delay(300);
+
+        const maxId = this.mockCandidates.reduce((max, c) => Math.max(max, c.id || 0), 0);
+        const newId = maxId + 1 || Date.now();
+        const newCandidate = {
+            id: newId,
+            ...candidate,
+            registrationDate: candidate.registrationDate || new Date().toISOString().split('T')[0]
+        };
+
+        this.mockCandidates.unshift(newCandidate); // add to start
+
+        return {
+            id: newId,
+            message: "Candidate added successfully",
+            status: "success"
+        };
+    }
+
+    // Update existing candidate (PUT)
+    static async updateCandidate(id, updates) {
+        await this.delay(300);
+
+        const idx = this.mockCandidates.findIndex(c => c.id === id);
+        if (idx === -1) {
+            return { status: 'error', message: 'Candidate not found' };
+        }
+
+        this.mockCandidates[idx] = { ...this.mockCandidates[idx], ...updates };
+
+        return { id, message: 'Candidate updated successfully', status: 'success' };
+    }
+
+    // Delete a candidate (DELETE)
+    static async deleteCandidate(id) {
+        await this.delay(200);
+
+        const idx = this.mockCandidates.findIndex(c => c.id === id);
+        if (idx === -1) {
+            return { status: 'error', message: 'Candidate not found' };
+        }
+
+        this.mockCandidates.splice(idx, 1);
+
+        return { id, message: 'Candidate deleted successfully', status: 'success' };
+    }
 }
 
 export default AdminAPI;
