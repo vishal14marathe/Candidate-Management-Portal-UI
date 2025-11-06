@@ -6,6 +6,7 @@ import { Toaster, toast } from "react-hot-toast";
  * Place <Toast /> once in your App.jsx (usually at the root)
  * Then you can call toast.success(), toast.error(), etc. anywhere
  */
+
 import App from "../App";
 
 const Toast = () => {

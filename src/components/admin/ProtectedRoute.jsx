@@ -1,10 +1,10 @@
 import { Navigate } from "react-router-dom";
 
 const ProtectedRoute = ({ children }) => {
-    const email = sessionStorage.getItem("email");
-    const password = sessionStorage.getItem("password");
+    const token = localStorage.getItem("token");
+    const role = localStorage.getItem("role");
 
-    if (email === "admin@example.com" && password === "adminPass") {
+    if (token && role === "ROLE_ADMIN") {
         return children;
     } else {
         return <Navigate to="/admin/login" replace />;

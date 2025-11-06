@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { toast } from 'react-hot-toast';
+import { toast } from "react-hot-toast";
+import axiosInstance from "../../api/axiosInstance";
 
 const AdminLogin = () => {
     const navigate = useNavigate();
@@ -12,53 +13,39 @@ const AdminLogin = () => {
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
 
-    useEffect(() => {
-        // Set default admin credentials in localStorage (not sessionStorage)
-        if (!localStorage.getItem("adminEmail")) {
-            localStorage.setItem("adminEmail", "admin@example.com");
-        }
-        if (!localStorage.getItem("adminPassword")) {
-            localStorage.setItem("adminPassword", "adminPass");
-        }
-    }, []);
-
     const handleChange = (e) => {
         setForm({ ...form, [e.target.name]: e.target.value });
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
         setError("");
         setLoading(true);
 
-        const storedEmail = localStorage.getItem("adminEmail");
-        const storedPassword = localStorage.getItem("adminPassword");
+        try {
+            const response = await axiosInstance.post("/api/auth/login", form);
 
-        if (form.email === storedEmail && form.password === storedPassword) {
-            // Create admin user object and store in localStorage
-            const adminUser = {
-                id: 1,
-                email: form.email,
-                name: 'Admin User',
-                role: 'ADMIN',
-                token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
-                loginTime: new Date().toISOString()
-            };
+            if (response.status === 200) {
+                const { token, email, role } = response.data;
 
-            // Store in localStorage (same as AdminDashboard expects)
-            localStorage.setItem("adminUser", JSON.stringify(adminUser));
 
-            toast.success("Login successful! Redirecting to dashboard...");
+                // Store the token and user details in localStorage
+                localStorage.setItem("token", token);
+                localStorage.setItem("role", role);
 
-            setTimeout(() => {
-                navigate("/admin/dashboard");
-            }, 1000);
-        } else {
-            setError("Invalid email or password");
-            toast.error("Invalid credentials");
+                toast.success("Login successful! Redirecting to dashboard...");
+                setTimeout(() => navigate("/admin/dashboard"), 1000);
+            } else {
+                toast.error(response.data.message || "Invalid credentials");
+                setError(response.data.message || "Invalid credentials");
+            }
+        } catch (err) {
+            toast.error("Login failed. Please try again.");
+            setError(err.response?.data?.message || "Something went wrong");
         }
 
         setLoading(false);
+        // console.log("Login response:", response);
     };
 
     return (
@@ -82,7 +69,6 @@ const AdminLogin = () => {
                             onChange={handleChange}
                             className="form-control"
                             required
-                            autoComplete="email"
                             placeholder="admin@example.com"
                         />
                     </div>
@@ -96,7 +82,6 @@ const AdminLogin = () => {
                             onChange={handleChange}
                             className="form-control"
                             required
-                            autoComplete="current-password"
                             placeholder="Enter password"
                         />
                     </div>
@@ -116,12 +101,6 @@ const AdminLogin = () => {
                         )}
                     </button>
                 </form>
-
-                <div className="text-center mt-3">
-                    <small className="text-muted">
-                        Demo: admin@example.com / adminPass
-                    </small>
-                </div>
             </div>
         </div>
     );

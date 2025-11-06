@@ -1,12 +1,15 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import axiosInstance from "../../api/axiosInstance";
 
 function CandidateProfile() {
     const navigate = useNavigate();
     const [isEditing, setIsEditing] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [message, setMessage] = useState("");
+    const [accountDeleted, setAccountDeleted] = useState(false);
     const [candidateData, setCandidateData] = useState({
+        id: null,
         name: "",
         age: "",
         email: "",
@@ -14,42 +17,136 @@ function CandidateProfile() {
         qualification: "",
         location: "",
         occupationStatus: "",
+        // For display we store data URLs (data:<mime>;base64,<data>)
         resume: null,
-        idProof: null
+        resumeFilename: null,
+        resumeContentType: null,
+        idProof: null,
+        idProofFilename: null,
+        idProofContentType: null,
+        identityProofNumber: ""
     });
+    const formatDate = (isoStr) => {
+        if (!isoStr) return "";
+        try {
+            return new Date(isoStr).toISOString().split('T')[0];
+        } catch (e) {
+            return "";
+        }
+    };
+
+    // Handle redirect when account is deleted
+    useEffect(() => {
+        if (accountDeleted) {
+            console.log("Account deleted - redirecting to login in 2 seconds");
+            const timer = setTimeout(() => {
+                navigate("/candidate/login", { replace: true });
+            }, 2000);
+            
+            return () => clearTimeout(timer);
+        }
+    }, [accountDeleted, navigate]);
+
+    // Periodic account validation check - runs every 3 seconds
+    useEffect(() => {
+        const token = localStorage.getItem("token");
+        if (!token || accountDeleted) return;
+
+        // Function to check if account still exists
+        const checkAccountStatus = async () => {
+            try {
+                // Lightweight check - just verify the token is still valid
+                await axiosInstance.get("/api/candidates/profile");
+            } catch (err) {
+                // If 401/403, account was deleted
+                if (err.response?.status === 401 || err.response?.status === 403 || err.response?.status === 404) {
+                    console.log("Account no longer accessible - setting deleted flag");
+                    setAccountDeleted(true);
+                    setMessage("Your account has been deleted by admin. Redirecting to login...");
+                    setIsLoading(false);
+                }
+            }
+        };
+
+        // Check immediately on mount, then every 3 seconds
+        const intervalId = setInterval(checkAccountStatus, 3000);
+
+        // Cleanup on unmount
+        return () => clearInterval(intervalId);
+    }, [accountDeleted]);
 
     // Check authentication and load data on component mount
     useEffect(() => {
-        const isLoggedIn = sessionStorage.getItem("isLoggedIn");
-        const userData = JSON.parse(sessionStorage.getItem("registeredUser"));
-
-        console.log("Auth Check - Logged In:", isLoggedIn);
-        console.log("User Data:", userData);
-
-        if (!isLoggedIn) {
+        // Use JWT token stored in localStorage (backend integration)
+        const token = localStorage.getItem("token");
+        if (!token) {
             setMessage("Please login first");
-            setTimeout(() => navigate("/candidate/login"), 2000);
+            setTimeout(() => navigate("/candidate/login"), 1200);
             return;
         }
 
-        if (!userData) {
-            setMessage("No profile data found. Please register first.");
-            setTimeout(() => navigate("/candidate/register"), 2000);
-            return;
-        }
+        // Fetch profile asynchronously inside effect
+        const fetchProfile = async () => {
+            setIsLoading(true);
+            try {
+                const resp = await axiosInstance.get("/api/candidates/profile");
+                const profile = resp.data;
 
-        // Set candidate data with ALL fields including Base64 files
-        setCandidateData({
-            name: userData.name || "",
-            age: userData.age || "",
-            email: userData.email || "",
-            mobile: userData.mobile || "",
-            qualification: userData.qualification || "",
-            location: userData.location || "",
-            occupationStatus: userData.occupationStatus || "",
-            resume: userData.resume || null,
-            idProof: userData.idProof || null
-        });
+                // Convert raw base64 from backend into data URLs for display
+                const resumeDataUrl = profile.resumeBase64 && profile.resumeContentType
+                    ? `data:${profile.resumeContentType};base64,${profile.resumeBase64}`
+                    : null;
+
+                const idProofDataUrl = profile.idProofBase64 && profile.idProofContentType
+                    ? `data:${profile.idProofContentType};base64,${profile.idProofBase64}`
+                    : null;
+
+                setCandidateData({
+                    id: profile.id || null,
+                    name: profile.fullName || "",
+                    age: profile.age || "",
+                    email: profile.email || "",
+                    mobile: profile.mobileNumber || "",
+                    qualification: profile.qualification || "",
+                    location: profile.location || "",
+                    occupationStatus: profile.occupationStatus || "",
+                    registrationDate: profile.createdAt ? formatDate(profile.createdAt) : "",
+                    identityProofNumber: profile.identityProofNumber || "",
+                    resume: resumeDataUrl,
+                    resumeFilename: profile.resumeFilename || null,
+                    resumeContentType: profile.resumeContentType || null,
+                    idProof: idProofDataUrl,
+                    idProofFilename: profile.idProofFilename || null,
+                    idProofContentType: profile.idProofContentType || null
+                });
+            } catch (err) {
+                console.error("Failed to load profile from server", err);
+                setIsLoading(false);
+                
+                // Handle different error scenarios
+                if (err.response?.status === 401 || err.response?.status === 403) {
+                    // Account deleted or unauthorized - redirect handled by interceptor
+                    setAccountDeleted(true);
+                    setMessage("Your account has been deleted. Redirecting to login...");
+                    // Interceptor will handle the redirect
+                } else if (err.response?.status === 404) {
+                    // Profile not found
+                    setAccountDeleted(true);
+                    setMessage("Profile not found. Your account may have been deleted.");
+                    localStorage.removeItem("token");
+                    localStorage.removeItem("role");
+                    setTimeout(() => navigate("/candidate/login"), 2000);
+                } else {
+                    // Other errors
+                    setMessage(err.response?.data?.message || err.message || "Failed to load profile");
+                }
+                return;
+            } finally {
+                setIsLoading(false);
+            }
+        };
+
+        fetchProfile();
     }, [navigate]);
 
     // Handle input changes for editing
@@ -65,57 +162,141 @@ function CandidateProfile() {
     const handleFileChange = (e) => {
         const { name, files } = e.target;
         if (files && files[0]) {
-            if (files[0].size > 5 * 1024 * 1024) {
+            const file = files[0];
+            if (file.size > 5 * 1024 * 1024) {
                 setMessage("File size must be less than 5MB");
                 return;
             }
 
             const reader = new FileReader();
             reader.onloadend = () => {
+                // store as data URL for display
                 setCandidateData(prev => ({
                     ...prev,
-                    [name]: reader.result // store as Base64 string
+                    [name]: reader.result,
+                    // store filename and content type for later upload
+                    ...(name === 'resume' ? { resumeFilename: file.name, resumeContentType: file.type } : {}),
+                    ...(name === 'idProof' ? { idProofFilename: file.name, idProofContentType: file.type } : {})
                 }));
-                setMessage(`${files[0].name} selected successfully!`);
+                setMessage(`${file.name} selected successfully!`);
             };
-            reader.readAsDataURL(files[0]);
+            reader.readAsDataURL(file);
         }
     };
 
-    // Handle profile update
-    const handleSaveProfile = (e) => {
+    // Handle profile update (send to backend)
+    const handleSaveProfile = async (e) => {
         e.preventDefault();
         setIsLoading(true);
         setMessage("");
 
-        // Validation
-        if (candidateData.age && (candidateData.age < 18 || candidateData.age > 65)) {
-            setMessage("Age must be between 18 and 65");
+        // Client-side comprehensive validation
+        const errors = [];
+        if (!candidateData.name || candidateData.name.trim().length < 3) errors.push("Name must be at least 3 characters long");
+        if (/\d/.test(candidateData.name || '')) errors.push("Name should not contain numbers");
+
+        const age = parseInt(candidateData.age);
+        if (!age || isNaN(age) || age < 18 || age > 99) errors.push("Age must be between 18 and 99");
+
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!candidateData.email || !emailRegex.test(candidateData.email)) errors.push("Please enter a valid email address");
+
+        if (!candidateData.mobile || candidateData.mobile.length !== 10 || isNaN(candidateData.mobile)) errors.push("Mobile number must be exactly 10 digits");
+
+        if (!candidateData.qualification || candidateData.qualification.trim() === "") errors.push("Qualification is required");
+        if (!candidateData.location || candidateData.location.trim() === "") errors.push("Location is required");
+        if (!candidateData.occupationStatus || candidateData.occupationStatus.trim() === "") errors.push("Occupation status is required");
+
+        if (errors.length > 0) {
+            setMessage(errors.join(' | '));
             setIsLoading(false);
             return;
         }
 
         try {
-            // Update user data in sessionStorage
-            const updatedUserData = {
-                ...candidateData,
-                updatedAt: new Date().toISOString()
+            // Build payload expected by backend
+            const payload = {
+                fullName: candidateData.name.trim(),
+                age: parseInt(candidateData.age),
+                email: candidateData.email.trim().toLowerCase(),
+                mobileNumber: candidateData.mobile.trim(),
+                qualification: candidateData.qualification,
+                location: candidateData.location.trim(),
+                occupationStatus: candidateData.occupationStatus
             };
 
-            sessionStorage.setItem("registeredUser", JSON.stringify(updatedUserData));
-            setMessage("Profile updated successfully!");
-            setIsEditing(false);
+            // Helper to strip data URL prefix
+            const stripDataUrl = (dataUrl) => {
+                if (!dataUrl) return null;
+                if (typeof dataUrl === 'string' && dataUrl.startsWith('data:')) {
+                    return dataUrl.split(',')[1];
+                }
+                return null;
+            };
 
-        } catch (error) {
-            setMessage("Failed to update profile. Please try again.");
+            // Attach resume if new or present
+            const resumeBase64 = stripDataUrl(candidateData.resume);
+            if (resumeBase64) {
+                payload.resumeBase64 = resumeBase64;
+                payload.resumeFilename = candidateData.resumeFilename || 'resume.pdf';
+                payload.resumeContentType = candidateData.resumeContentType || 'application/pdf';
+            }
+
+            // Attach id proof if new or present
+            const idProofBase64 = stripDataUrl(candidateData.idProof);
+            if (idProofBase64) {
+                payload.idProofBase64 = idProofBase64;
+                payload.idProofFilename = candidateData.idProofFilename || 'id_proof.pdf';
+                payload.idProofContentType = candidateData.idProofContentType || 'application/pdf';
+            }
+
+            // Send update request to backend
+            const resp = await axiosInstance.put('/api/candidates/profile', payload);
+            const updated = resp.data;
+
+            // Update local state (convert backend raw base64 to data URLs for display)
+            const resumeDataUrl = updated.resumeBase64 && updated.resumeContentType
+                ? `data:${updated.resumeContentType};base64,${updated.resumeBase64}`
+                : candidateData.resume;
+
+            const idProofDataUrl = updated.idProofBase64 && updated.idProofContentType
+                ? `data:${updated.idProofContentType};base64,${updated.idProofBase64}`
+                : candidateData.idProof;
+
+            setCandidateData(prev => ({
+                ...prev,
+                id: updated.id || prev.id,
+                name: updated.fullName || prev.name,
+                age: updated.age || prev.age,
+                email: updated.email || prev.email,
+                mobile: updated.mobileNumber || prev.mobile,
+                qualification: updated.qualification || prev.qualification,
+                location: updated.location || prev.location,
+                occupationStatus: updated.occupationStatus || prev.occupationStatus,
+                identityProofNumber: updated.identityProofNumber || prev.identityProofNumber,
+                registrationDate: updated.createdAt ? formatDate(updated.createdAt) : prev.registrationDate,
+                resume: resumeDataUrl,
+                resumeFilename: updated.resumeFilename || prev.resumeFilename,
+                resumeContentType: updated.resumeContentType || prev.resumeContentType,
+                idProof: idProofDataUrl,
+                idProofFilename: updated.idProofFilename || prev.idProofFilename,
+                idProofContentType: updated.idProofContentType || prev.idProofContentType
+            }));
+
+            setMessage('Profile updated successfully!');
+            setIsEditing(false);
+        } catch (err) {
+            console.error('Profile update failed', err);
+            setMessage(err.response?.data?.message || err.message || 'Failed to update profile.');
         } finally {
             setIsLoading(false);
         }
     };
 
-    // Handle logout
+    // Handle logout (clear JWT token)
     const handleLogout = () => {
-        sessionStorage.removeItem("isLoggedIn");
+        localStorage.removeItem("token");
+        localStorage.removeItem("role");
         navigate("/candidate/login");
     };
 
@@ -166,7 +347,26 @@ function CandidateProfile() {
         }
     };
 
-    if (!candidateData.email) {
+    // Show account deleted message if account was deleted
+    if (accountDeleted) {
+        return (
+            <div className="container mt-5">
+                <div className="row justify-content-center">
+                    <div className="col-md-6">
+                        <div className="alert alert-warning text-center" role="alert">
+                            <i className="bi bi-exclamation-triangle-fill me-2" style={{ fontSize: '2rem' }}></i>
+                            <h4 className="alert-heading mt-3">Account Deleted</h4>
+                            <p className="mb-0">{message || "Your account has been deleted by the administrator."}</p>
+                            <hr />
+                            <p className="mb-0">Redirecting to login page...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (!candidateData.email && isLoading) {
         return (
             <div className="container mt-4">
                 <div className="text-center">
@@ -185,8 +385,8 @@ function CandidateProfile() {
     return (
         <div className="d-flex min-vh-100" style={{ backgroundColor: '#f8f9fa' }}>
             {/* Sidebar Navigation */}
-            <div className="sidebar" style={{ 
-                width: '280px', 
+            <div className="sidebar" style={{
+                width: '280px',
                 backgroundColor: '#ffffff',
                 boxShadow: '2px 0 10px rgba(0,0,0,0.1)',
                 position: 'fixed',
@@ -196,37 +396,20 @@ function CandidateProfile() {
                 <div className="p-4 border-bottom">
                     <h5 className="text-primary fw-bold mb-0">Candidate Portal</h5>
                 </div>
-                
+
                 <nav className="p-3">
                     <ul className="nav flex-column">
                         <li className="nav-item mb-2">
-                            <a className="nav-link active d-flex align-items-center p-3 rounded" 
-                               style={{ backgroundColor: '#e3f2fd', color: '#1976d2' }}>
+                            <a className="nav-link active d-flex align-items-center p-3 rounded"
+                                style={{ backgroundColor: '#e3f2fd', color: '#1976d2' }}>
                                 <i className="bi bi-grid me-3" style={{ fontSize: '1.2rem' }}></i>
                                 Dashboard
                             </a>
                         </li>
-                        <li className="nav-item mb-2">
-                            <a className="nav-link d-flex align-items-center p-3 rounded text-muted">
-                                <i className="bi bi-person me-3" style={{ fontSize: '1.2rem' }}></i>
-                                Profile
-                            </a>
-                        </li>
-                        <li className="nav-item mb-2">
-                            <a className="nav-link d-flex align-items-center p-3 rounded text-muted">
-                                <i className="bi bi-file-earmark-text me-3" style={{ fontSize: '1.2rem' }}></i>
-                                Applications
-                            </a>
-                        </li>
-                        <li className="nav-item mb-2">
-                            <a className="nav-link d-flex align-items-center p-3 rounded text-muted">
-                                <i className="bi bi-gear me-3" style={{ fontSize: '1.2rem' }}></i>
-                                Settings
-                            </a>
-                        </li>
+                        {/* Left nav simplified: only Dashboard as requested */}
                     </ul>
                 </nav>
-                
+
                 <div className="mt-auto p-3 border-top">
                     <button
                         className="btn btn-outline-danger w-100"
@@ -245,11 +428,11 @@ function CandidateProfile() {
                     <div className="d-flex justify-content-between align-items-center">
                         <div>
                             <h3 className="fw-bold text-dark mb-1">Welcome, {candidateData.name?.split(' ')[0] || 'Candidate'}</h3>
-                            <p className="text-muted mb-0">Tue, {new Date().toLocaleDateString('en-US', { 
-                                weekday: 'short', 
-                                day: '2-digit', 
-                                month: 'long', 
-                                year: 'numeric' 
+                            <p className="text-muted mb-0">{new Date().toLocaleDateString('en-US', {
+                                weekday: 'short',
+                                day: '2-digit',
+                                month: 'long',
+                                year: 'numeric'
                             })}</p>
                         </div>
                         <div className="d-flex align-items-center">
@@ -266,10 +449,10 @@ function CandidateProfile() {
                             </div>
                             <div className="profile-avatar">
                                 <div className="rounded-circle bg-primary d-flex align-items-center justify-content-center"
-                                     style={{ width: '40px', height: '40px' }}>
+                                    style={{ width: '40px', height: '40px' }}>
                                     <span className="text-white fw-bold">
-                                        {candidateData.name ? 
-                                            candidateData.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) 
+                                        {candidateData.name ?
+                                            candidateData.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
                                             : 'NA'
                                         }
                                     </span>
@@ -304,14 +487,14 @@ function CandidateProfile() {
                                         <div className="d-flex align-items-center">
                                             <div className="profile-image me-3">
                                                 <div className="rounded-circle bg-gradient d-flex align-items-center justify-content-center"
-                                                     style={{ 
-                                                         width: '80px', 
-                                                         height: '80px',
-                                                         background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
-                                                     }}>
+                                                    style={{
+                                                        width: '80px',
+                                                        height: '80px',
+                                                        background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
+                                                    }}>
                                                     <span className="text-white fw-bold" style={{ fontSize: '2rem' }}>
-                                                        {candidateData.name ? 
-                                                            candidateData.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) 
+                                                        {candidateData.name ?
+                                                            candidateData.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
                                                             : 'NA'
                                                         }
                                                     </span>
@@ -320,6 +503,9 @@ function CandidateProfile() {
                                             <div>
                                                 <h4 className="fw-bold mb-1">{candidateData.name || "Candidate Name"}</h4>
                                                 <p className="text-muted mb-0">{candidateData.email || "email@example.com"}</p>
+                                                {candidateData.registrationDate && (
+                                                    <small className="text-muted">Registered on: {candidateData.registrationDate}</small>
+                                                )}
                                             </div>
                                         </div>
                                         <button
@@ -376,6 +562,20 @@ function CandidateProfile() {
                                                 />
                                             </div>
 
+                                            {/* Identity Proof Number */}
+                                            <div className="col-md-6">
+                                                <label className="form-label fw-semibold text-muted">Identity Proof Number</label>
+                                                <input
+                                                    type="text"
+                                                    name="identityProofNumber"
+                                                    className="form-control form-control-lg bg-light border-0"
+                                                    placeholder="Identity proof number"
+                                                    value={candidateData.identityProofNumber || ""}
+                                                    onChange={handleInputChange}
+                                                    disabled={!isEditing}
+                                                />
+                                            </div>
+
                                             {/* Mobile */}
                                             <div className="col-md-6">
                                                 <label className="form-label fw-semibold text-muted">Mobile</label>
@@ -401,54 +601,48 @@ function CandidateProfile() {
                                                     disabled={!isEditing}
                                                 >
                                                     <option value="">Select Qualification</option>
-                                                    <option value="High School">High School</option>
+                                                    <option value="10th">10th</option>
+                                                    <option value="12th">12th</option>
                                                     <option value="Graduate">Graduate</option>
-                                                    <option value="Post Graduate">Post Graduate</option>
-                                                    <option value="PhD">PhD</option>
-                                                    <option value="Diploma">Diploma</option>
-                                                    <option value="Certificate">Certificate</option>
+                                                    <option value="Postgraduate">Postgraduate</option>
                                                 </select>
                                             </div>
 
-                                            {/* Location */}
+                                            {/* Location (writable) */}
                                             <div className="col-md-6">
                                                 <label className="form-label fw-semibold text-muted">Location</label>
-                                                <select
+                                                <input
+                                                    type="text"
                                                     name="location"
-                                                    className="form-select form-select-lg bg-light border-0"
+                                                    className="form-control form-control-lg bg-light border-0"
+                                                    placeholder="City or State"
                                                     value={candidateData.location || ""}
                                                     onChange={handleInputChange}
                                                     disabled={!isEditing}
-                                                >
-                                                    <option value="">Select Location</option>
-                                                    <option value="Mumbai">Mumbai</option>
-                                                    <option value="Delhi">Delhi</option>
-                                                    <option value="Bangalore">Bangalore</option>
-                                                    <option value="Chennai">Chennai</option>
-                                                    <option value="Hyderabad">Hyderabad</option>
-                                                    <option value="Pune">Pune</option>
-                                                    <option value="Kolkata">Kolkata</option>
-                                                    <option value="Ahmedabad">Ahmedabad</option>
-                                                </select>
+                                                />
                                             </div>
 
-                                            {/* Occupation Status */}
+                                            {/* Occupation Status: show actual stored status when not editing; editable select when editing */}
                                             <div className="col-md-6">
                                                 <label className="form-label fw-semibold text-muted">Occupation Status</label>
-                                                <select
-                                                    name="occupationStatus"
-                                                    className="form-select form-select-lg bg-light border-0"
-                                                    value={candidateData.occupationStatus || ""}
-                                                    onChange={handleInputChange}
-                                                    disabled={!isEditing}
-                                                >
-                                                    <option value="">Select Status</option>
-                                                    <option value="Working">Working</option>
-                                                    <option value="Looking for Job">Looking for Job</option>
-                                                    <option value="Fresher">Fresher</option>
-                                                    <option value="Student">Student</option>
-                                                    <option value="Freelancer">Freelancer</option>
-                                                </select>
+                                                {isEditing ? (
+                                                    <select
+                                                        name="occupationStatus"
+                                                        className="form-select form-select-lg bg-light border-0"
+                                                        value={candidateData.occupationStatus || ""}
+                                                        onChange={handleInputChange}
+                                                    >
+                                                        <option value="">Select occupation status</option>
+                                                        <option value="Available">Available</option>
+                                                        <option value="Not Available">Not Available</option>
+                                                    </select>
+                                                ) : (
+                                                    <div>
+                                                        <span className={`badge ${candidateData.occupationStatus === 'Available' ? 'bg-success' : 'bg-secondary'}`}>
+                                                            {candidateData.occupationStatus || 'Not specified'}
+                                                        </span>
+                                                    </div>
+                                                )}
                                             </div>
 
                                             {/* Resume Upload */}
@@ -477,7 +671,7 @@ function CandidateProfile() {
                                                                     className="btn btn-sm btn-outline-primary"
                                                                     onClick={() => handleDownloadFile(candidateData.resume, 'resume')}
                                                                 >
-                                                                    <i className="bi bi-download"></i>
+                                                                    <bold>Download</bold>
                                                                 </button>
                                                             </div>
                                                         ) : (
@@ -515,7 +709,7 @@ function CandidateProfile() {
                                                                     className="btn btn-sm btn-outline-primary"
                                                                     onClick={() => handleDownloadFile(candidateData.idProof, 'id-proof')}
                                                                 >
-                                                                    <i className="bi bi-download"></i>
+                                                                    <bold>Download</bold>
                                                                 </button>
                                                             </div>
                                                         ) : (
@@ -553,31 +747,6 @@ function CandidateProfile() {
                                             </div>
                                         )}
                                     </form>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* My Email Address Section */}
-                        <div className="col-lg-4">
-                            <div className="card border-0 shadow-sm">
-                                <div className="card-body p-4">
-                                    <h6 className="fw-bold mb-3">My Email Address</h6>
-                                    <div className="d-flex align-items-center p-3 bg-light rounded mb-3">
-                                        <div className="me-3">
-                                            <div className="rounded-circle bg-primary d-flex align-items-center justify-content-center"
-                                                 style={{ width: '40px', height: '40px' }}>
-                                                <i className="bi bi-envelope text-white"></i>
-                                            </div>
-                                        </div>
-                                        <div className="flex-grow-1">
-                                            <div className="fw-semibold">{candidateData.email || "email@example.com"}</div>
-                                            <small className="text-muted">Primary email</small>
-                                        </div>
-                                    </div>
-                                    <button className="btn btn-outline-primary w-100">
-                                        <i className="bi bi-plus-circle me-2"></i>
-                                        Add Email Address
-                                    </button>
                                 </div>
                             </div>
                         </div>
